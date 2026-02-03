@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}About{% endblock %}
+
+{% block content %}
+<div class="container mt-5">
+    <h2>About Notes App 📝</h2>
+    <p class="mt-3">
+        This Notes App is a simple and secure web application built with Flask and MySQL. 
+        It allows users to register, login, create, view, edit, and delete their personal notes. 
+    </p>
+    <p>
+        Features include:
+        <ul>
+            <li>User authentication and secure password storage</li>
+            <li>Password reset via email</li>
+            <li>Create, edit, view, and delete notes</li>
+            <li>User-specific notes (private to each account)</li>
+            <li>Responsive design with Bootstrap 5</li>
+        </ul>
+    </p>
+    <a href="{{ url_for('home') }}" class="btn btn-primary mt-3">Back to Home</a>
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block title %}Home{% endblock %}
+
+{% block content %}
+<div class="text-center mt-5">
+    <h1>Welcome to Notes App 📝</h1>
+    <p class="lead mt-3">Organize your thoughts, create notes, and manage them easily.</p>
+
+    {% if session.get('user_id') %}
+        <a href="{{ url_for('dashboard') }}" class="btn btn-primary btn-lg mt-3">Go to Dashboard</a>
+    {% else %}
+        <a href="{{ url_for('login') }}" class="btn btn-success btn-lg mt-3">Login</a>
+        <a href="{{ url_for('register') }}" class="btn btn-warning btn-lg mt-3 ms-2">Register</a>
+    {% endif %}
+</div>
+{% endblock %}
