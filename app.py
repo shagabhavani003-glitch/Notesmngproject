@@ -12,11 +12,12 @@ from datetime import datetime, timedelta
 app = Flask(__name__)
 app.secret_key = "myverysecretkey"
 
-# ---------------- DB Connection (SQLite) ----------------
+DB_NAME = "notes.db"
+
+# ---------------- DB Connection ----------------
 def get_db_connection():
-    conn = sqlite3.connect("notes.db")
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row   # dict-like access
     return conn
 
 # ---------------- Email Config ----------------
@@ -48,10 +49,12 @@ Notes App Team
 def home():
     return render_template('home.html')
 
+# ---------------- About ----------------
 @app.route('/about')
 def about():
     return render_template('about.html')
 
+# ---------------- Contact ----------------
 @app.route('/contact')
 def contact():
     return render_template('contact.html')
@@ -128,9 +131,7 @@ def forgot_password():
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("""
-            UPDATE users 
-            SET reset_token=?, reset_expiry=?
-            WHERE email=?
+            UPDATE users SET reset_token=?, reset_expiry=? WHERE email=?
         """,(token, expiry, email))
         conn.commit()
         conn.close()
@@ -149,9 +150,9 @@ def reset_password(token):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
-        SELECT * FROM users 
-        WHERE reset_token=? AND reset_expiry > datetime('now')
-    """,(token,))
+        SELECT * FROM users
+        WHERE reset_token=? AND reset_expiry > ?
+    """,(token, datetime.now()))
     user = cur.fetchone()
 
     if not user:
@@ -162,7 +163,7 @@ def reset_password(token):
     if request.method == 'POST':
         new_pw = generate_password_hash(request.form['password'])
         cur.execute("""
-            UPDATE users 
+            UPDATE users
             SET password=?, reset_token=NULL, reset_expiry=NULL
             WHERE id=?
         """,(new_pw, user['id']))
@@ -185,19 +186,24 @@ def logout():
 @app.route('/addnote', methods=['GET','POST'])
 def addnote():
     if 'user_id' not in session:
+        flash("Please login first.", "warning")
         return redirect('/login')
 
     if request.method == 'POST':
-        title = request.form['title']
-        content = request.form['content']
+        title = request.form['title'].strip()
+        content = request.form['content'].strip()
         user_id = session['user_id']
+
+        if not title or not content:
+            flash("Title and content cannot be empty.", "danger")
+            return redirect('/addnote')
 
         conn = get_db_connection()
         cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO notes (title, content, user_id) VALUES (?, ?, ?)",
-            (title, content, user_id)
-        )
+        cur.execute("""
+            INSERT INTO notes (title, content, user_id, created_at)
+            VALUES (?, ?, ?, ?)
+        """,(title, content, user_id, datetime.now()))
         conn.commit()
         conn.close()
 
@@ -220,13 +226,16 @@ def viewall():
 
     if search:
         cur.execute("""
-            SELECT * FROM notes 
-            WHERE user_id=? AND (title LIKE ? OR content LIKE ?)
+            SELECT id, title, content, created_at
+            FROM notes
+            WHERE user_id=?
+            AND (title LIKE ? OR content LIKE ?)
             ORDER BY created_at DESC
         """,(user_id, f"%{search}%", f"%{search}%"))
     else:
         cur.execute("""
-            SELECT * FROM notes 
+            SELECT id, title, content, created_at
+            FROM notes
             WHERE user_id=?
             ORDER BY created_at DESC
         """,(user_id,))
@@ -234,6 +243,27 @@ def viewall():
     notes = cur.fetchall()
     conn.close()
     return render_template('viewnotes.html', notes=notes)
+
+# ---------------- Single Note ----------------
+@app.route('/viewnotes/<int:note_id>')
+def viewnotes(note_id):
+    if 'user_id' not in session:
+        return redirect('/login')
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, title, content, created_at
+        FROM notes WHERE id=? AND user_id=?
+    """,(note_id, session['user_id']))
+    note = cur.fetchone()
+    conn.close()
+
+    if not note:
+        flash("You don't have access to this note.", "danger")
+        return redirect('/viewall')
+
+    return render_template('singlenote.html', note=note)
 
 # ---------------- Update Note ----------------
 @app.route('/updatenote/<int:note_id>', methods=['GET','POST'])
@@ -243,22 +273,28 @@ def updatenote(note_id):
 
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("SELECT * FROM notes WHERE id=? AND user_id=?",
-                (note_id, session['user_id']))
+    cur.execute("""
+        SELECT id, title, content
+        FROM notes WHERE id=? AND user_id=?
+    """,(note_id, session['user_id']))
     note = cur.fetchone()
 
     if not note:
         conn.close()
+        flash("You are not authorized to edit this note.", "danger")
         return redirect('/viewall')
 
     if request.method == 'POST':
-        title = request.form['title']
-        content = request.form['content']
+        title = request.form['title'].strip()
+        content = request.form['content'].strip()
+
         cur.execute("""
-            UPDATE notes SET title=?, content=? WHERE id=?
-        """,(title, content, note_id))
+            UPDATE notes SET title=?, content=?
+            WHERE id=? AND user_id=?
+        """,(title, content, note_id, session['user_id']))
         conn.commit()
         conn.close()
+        flash("Note updated successfully.", "success")
         return redirect('/viewall')
 
     conn.close()
@@ -267,12 +303,17 @@ def updatenote(note_id):
 # ---------------- Delete Note ----------------
 @app.route('/deletenote/<int:note_id>', methods=['POST'])
 def deletenote(note_id):
+    if 'user_id' not in session:
+        return redirect('/login')
+
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM notes WHERE id=? AND user_id=?",
                 (note_id, session['user_id']))
     conn.commit()
     conn.close()
+
+    flash("Note deleted.", "info")
     return redirect('/viewall')
 
 # ---------------- Run App ----------------
