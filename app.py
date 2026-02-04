@@ -213,6 +213,27 @@ def addnote():
     return render_template('addnote.html')
 
 # ---------------- View All Notes ----------------
+
+@app.route('/viewnote/<int:note_id>')
+def viewnote(note_id):
+    conn = sqlite3.connect('database.db')
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+
+    cur.execute("SELECT * FROM notes WHERE id = ?", (note_id,))
+    note = cur.fetchone()
+
+    conn.close()
+    return render_template('viewnote.html', note=note)
+
+
+
+
+
+
+
+
+
 @app.route('/viewall')
 def viewall():
     if 'user_id' not in session:

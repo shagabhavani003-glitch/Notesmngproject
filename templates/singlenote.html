@@ -11,6 +11,13 @@
 
         <!-- Back and Dashboard buttons -->
         <a class="btn btn-secondary mt-3" href="{{ url_for('viewall') }}">Back</a>
+
+
+        <a class="btn btn-warning mt-3 ms-2"
+           href="{{ url_for('updatenote', note_id=note.id) }}">
+           Edit
+        </a>
+
         <a class="btn btn-info mt-3 ms-2" href="{{ url_for('dashboard') }}">Dashboard</a>
       </div>
     </div>
