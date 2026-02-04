@@ -2,7 +2,7 @@
 
 
 from flask import Flask, render_template, request, redirect, session, flash, url_for
-import mysql.connector
+import sqlite3
 from werkzeug.security import generate_password_hash, check_password_hash
 import smtplib
 from email.message import EmailMessage
@@ -12,14 +12,12 @@ from datetime import datetime, timedelta
 app = Flask(__name__)
 app.secret_key = "myverysecretkey"
 
-# ---------------- DB Connection ----------------
+# ---------------- DB Connection (SQLite) ----------------
 def get_db_connection():
-    return mysql.connector.connect(
-        host="localhost",
-        user="root",
-        password="root",
-        database="notesdb"
-    )
+    conn = sqlite3.connect("notes.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 # ---------------- Email Config ----------------
 EMAIL_ADDRESS = "shagabhavani003@gmail.com"
@@ -48,14 +46,12 @@ Notes App Team
 # ---------------- Home ----------------
 @app.route('/')
 def home():
-    return render_template('home.html')  # simple home page
+    return render_template('home.html')
 
-# ---------------- About ----------------
 @app.route('/about')
 def about():
     return render_template('about.html')
 
-# ---------------- Contact ----------------
 @app.route('/contact')
 def contact():
     return render_template('contact.html')
@@ -89,10 +85,9 @@ def register():
         cur = conn.cursor()
         cur.execute("""
             INSERT INTO users(first_name,last_name,username,email,password)
-            VALUES(%s,%s,%s,%s,%s)
+            VALUES(?,?,?,?,?)
         """,(fname,lname,username,email,hashed_pw))
         conn.commit()
-        cur.close()
         conn.close()
 
         flash("Registration successful. Please login.", "success")
@@ -108,14 +103,10 @@ def login():
         password = request.form['password']
 
         conn = get_db_connection()
-        cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT * FROM users WHERE username=%s",(username,))
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM users WHERE username=?", (username,))
         user = cur.fetchone()
-        cur.close()
         conn.close()
-
-        
-
 
         if user and check_password_hash(user['password'], password):
             session['user_id'] = user['id']
@@ -137,10 +128,11 @@ def forgot_password():
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("""
-            UPDATE users SET reset_token=%s, reset_expiry=%s WHERE email=%s
+            UPDATE users 
+            SET reset_token=?, reset_expiry=?
+            WHERE email=?
         """,(token, expiry, email))
         conn.commit()
-        cur.close()
         conn.close()
 
         reset_link = url_for('reset_password', token=token, _external=True)
@@ -155,26 +147,31 @@ def forgot_password():
 @app.route('/reset-password/<token>', methods=['GET','POST'])
 def reset_password(token):
     conn = get_db_connection()
-    cur = conn.cursor(dictionary=True)
+    cur = conn.cursor()
     cur.execute("""
-        SELECT * FROM users WHERE reset_token=%s AND reset_expiry > NOW()
+        SELECT * FROM users 
+        WHERE reset_token=? AND reset_expiry > datetime('now')
     """,(token,))
     user = cur.fetchone()
 
     if not user:
+        conn.close()
         flash("Invalid or expired link", "danger")
         return redirect('/login')
 
     if request.method == 'POST':
         new_pw = generate_password_hash(request.form['password'])
         cur.execute("""
-            UPDATE users SET password=%s, reset_token=NULL, reset_expiry=NULL
-            WHERE id=%s
+            UPDATE users 
+            SET password=?, reset_token=NULL, reset_expiry=NULL
+            WHERE id=?
         """,(new_pw, user['id']))
         conn.commit()
+        conn.close()
         flash("Password reset successful", "success")
         return redirect('/login')
 
+    conn.close()
     return render_template('reset_password.html')
 
 # ---------------- Logout ----------------
@@ -184,28 +181,24 @@ def logout():
     flash("You have been logged out.", "info")
     return redirect('/login')
 
-# ---------------- Notes CRUD ----------------
+# ---------------- Add Note ----------------
 @app.route('/addnote', methods=['GET','POST'])
 def addnote():
     if 'user_id' not in session:
-        flash("Please login first.", "warning")
         return redirect('/login')
 
     if request.method == 'POST':
-        title = request.form['title'].strip()
-        content = request.form['content'].strip()
+        title = request.form['title']
+        content = request.form['content']
         user_id = session['user_id']
-
-        if not title or not content:
-            flash("Title and content cannot be empty.", "danger")
-            return redirect('/addnote')
 
         conn = get_db_connection()
         cur = conn.cursor()
-        cur.execute("INSERT INTO notes (title, content, user_id) VALUES (%s, %s, %s)",
-                    (title, content, user_id))
+        cur.execute(
+            "INSERT INTO notes (title, content, user_id) VALUES (?, ?, ?)",
+            (title, content, user_id)
+        )
         conn.commit()
-        cur.close()
         conn.close()
 
         flash("Note added successfully.", "success")
@@ -213,123 +206,73 @@ def addnote():
 
     return render_template('addnote.html')
 
-# @app.route('/viewall')
-# def viewall():
-#     if 'user_id' not in session:
-#         return redirect('/login')
-#     user_id = session['user_id']
-#     conn = get_db_connection()
-#     cur = conn.cursor(dictionary=True)
-#     cur.execute("SELECT id, title, content, created_at FROM notes WHERE user_id=%s ORDER BY created_at DESC", (user_id,))
-#     notes = cur.fetchall()
-#     cur.close()
-#     conn.close()
-
-
-
+# ---------------- View All Notes ----------------
 @app.route('/viewall')
 def viewall():
     if 'user_id' not in session:
         return redirect('/login')
 
     user_id = session['user_id']
-    search = request.args.get('q')   # 🔍 search input
+    search = request.args.get('q')
 
     conn = get_db_connection()
-    cur = conn.cursor(dictionary=True)
+    cur = conn.cursor()
 
     if search:
         cur.execute("""
-            SELECT id, title, content, created_at
-            FROM notes
-            WHERE user_id=%s
-            AND (title LIKE %s OR content LIKE %s)
+            SELECT * FROM notes 
+            WHERE user_id=? AND (title LIKE ? OR content LIKE ?)
             ORDER BY created_at DESC
-        """, (user_id, f"%{search}%", f"%{search}%"))
+        """,(user_id, f"%{search}%", f"%{search}%"))
     else:
         cur.execute("""
-            SELECT id, title, content, created_at
-            FROM notes
-            WHERE user_id=%s
+            SELECT * FROM notes 
+            WHERE user_id=?
             ORDER BY created_at DESC
-        """, (user_id,))
+        """,(user_id,))
 
     notes = cur.fetchall()
-    cur.close()
     conn.close()
-
     return render_template('viewnotes.html', notes=notes)
 
-    
-
-@app.route('/viewnotes/<int:note_id>')
-def viewnotes(note_id):
-    if 'user_id' not in session:
-        return redirect('/login')
-
-    user_id = session['user_id']
-    conn = get_db_connection()
-    cur = conn.cursor(dictionary=True)
-    cur.execute("SELECT id, title, content, created_at FROM notes WHERE id=%s AND user_id=%s", (note_id, user_id))
-    note = cur.fetchone()
-    cur.close()
-    conn.close()
-
-    if not note:
-        flash("You don't have access to this note.", "danger")
-        return redirect('/viewall')
-
-    return render_template('singlenote.html', note=note)
-
+# ---------------- Update Note ----------------
 @app.route('/updatenote/<int:note_id>', methods=['GET','POST'])
 def updatenote(note_id):
     if 'user_id' not in session:
         return redirect('/login')
 
-    user_id = session['user_id']
     conn = get_db_connection()
-    cur = conn.cursor(dictionary=True)
-    cur.execute("SELECT id, title, content FROM notes WHERE id=%s AND user_id=%s", (note_id, user_id))
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM notes WHERE id=? AND user_id=?",
+                (note_id, session['user_id']))
     note = cur.fetchone()
 
     if not note:
-        cur.close()
         conn.close()
-        flash("You are not authorized to edit this note.", "danger")
         return redirect('/viewall')
 
     if request.method == 'POST':
-        title = request.form['title'].strip()
-        content = request.form['content'].strip()
-        if not title or not content:
-            flash("Title and content cannot be empty.", "danger")
-            return redirect(url_for('updatenote', note_id=note_id))
-
-        cur.execute("UPDATE notes SET title=%s, content=%s WHERE id=%s AND user_id=%s",
-                    (title, content, note_id, user_id))
+        title = request.form['title']
+        content = request.form['content']
+        cur.execute("""
+            UPDATE notes SET title=?, content=? WHERE id=?
+        """,(title, content, note_id))
         conn.commit()
-        cur.close()
         conn.close()
-        flash("Note updated successfully.", "success")
         return redirect('/viewall')
 
-    cur.close()
     conn.close()
     return render_template('updatenote.html', note=note)
 
+# ---------------- Delete Note ----------------
 @app.route('/deletenote/<int:note_id>', methods=['POST'])
 def deletenote(note_id):
-    if 'user_id' not in session:
-        return redirect('/login')
-
-    user_id = session['user_id']
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("DELETE FROM notes WHERE id=%s AND user_id=%s", (note_id, user_id))
+    cur.execute("DELETE FROM notes WHERE id=? AND user_id=?",
+                (note_id, session['user_id']))
     conn.commit()
-    cur.close()
     conn.close()
-    flash("Note deleted.", "info")
     return redirect('/viewall')
 
 # ---------------- Run App ----------------
